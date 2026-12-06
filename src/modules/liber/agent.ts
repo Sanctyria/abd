@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { config } from '../../config.ts';
 import { ApiError } from '../../errors.ts';
 import type { Database } from '../../types/database.ts';
-import type { LiberMessage, LiberSource } from './types.ts';
+import { isRecord, type LiberMessage, type LiberSource } from './types.ts';
 
 type OpenRouterMessage = {
 	role: 'system' | 'user' | 'assistant' | 'tool';
@@ -344,6 +344,17 @@ function parseToolChunk(payload: string): {
 	}
 }
 
+function providerErrorDetail(payload: unknown): string | null {
+	if (!isRecord(payload) || !isRecord(payload.error)) return null;
+	const message = payload.error.message;
+	if (typeof message !== 'string') return null;
+	const detail = message
+		.replace(/[\u0000-\u001f\u007f]/g, ' ')
+		.replace(/\s+/g, ' ')
+		.trim();
+	return detail ? detail.slice(0, 240) : null;
+}
+
 async function streamOpenRouter(
 	messages: OpenRouterMessage[],
 	callbacks: LiberCallbacks
@@ -375,7 +386,10 @@ async function streamOpenRouter(
 			signal
 		});
 		if (!response.ok) {
-			throw new ApiError(`Liber’s language service returned ${response.status}.`, 502);
+			const body: unknown = await response.json().catch(() => null);
+			const detail = providerErrorDetail(body);
+			const suffix = detail ? `: ${detail}` : '.';
+			throw new ApiError(`Liber’s language service returned ${response.status}${suffix}`, 502);
 		}
 		if (!response.body) throw new ApiError('Liber received an empty response.', 502);
 

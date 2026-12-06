@@ -9,6 +9,8 @@ process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
 process.env.NODE_ENV = 'test';
 
 const { buildApp } = await import('./app.ts');
+const { createClient } = await import('@supabase/supabase-js');
+const { runLiberAgent } = await import('./modules/liber/agent.ts');
 
 let app: Awaited<ReturnType<typeof buildApp>>;
 
@@ -62,4 +64,23 @@ test('guest Liber chat validates request shape before contacting providers', asy
 	});
 	assert.equal(response.statusCode, 400);
 	assert.match(response.json().error, /temporary chat/i);
+});
+
+test('Liber includes a bounded provider error detail for chat failures', async () => {
+	const originalFetch = globalThis.fetch;
+	globalThis.fetch = async () =>
+		new Response(JSON.stringify({ error: { message: 'No endpoints found for this model.' } }), {
+			status: 404,
+			headers: { 'Content-Type': 'application/json' }
+		});
+
+	try {
+		const supabase = createClient('https://arcanity-test.supabase.co', 'test-anon-key');
+		await assert.rejects(
+			runLiberAgent(supabase, [{ role: 'user', content: 'Hello' }], { onToken: () => {} }),
+			/returned 404: No endpoints found for this model\./
+		);
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
 });
